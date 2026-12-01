@@ -1646,6 +1646,11 @@ where
     }
 
     pub fn write_precursor<'a, I: Iterator<Item=&'a (impl PrecursorSelection + 'a)> + ExactSizeIterator>(&mut self, precursors: I) -> WriterResult {
+        // The mzML schema requires at least one <precursor> inside a <precursorList>, so a spectrum
+        // without precursors (e.g. MS1) must not get an empty list.
+        if precursors.len() == 0 {
+            return Ok(());
+        }
         let mut precursor_list_tag = bstart!("precursorList");
         let n = precursors.len().to_string();
         attrib!("count", n, precursor_list_tag);
@@ -2312,6 +2317,30 @@ mod test {
                 bytes.clear();
             }
         }
+        Ok(())
+    }
+
+    #[test]
+    fn no_empty_precursor_list() -> WriterResult {
+        // small.mzML mixes MS1 and MS2 spectra; MS1 spectra must not get a <precursorList count="0">,
+        // which the mzML schema rejects (precursor is minOccurs=1).
+        let mut reader = MzMLReader::open_path("test/data/small.mzML")?;
+        let spectra: Vec<_> = reader.iter().collect();
+        assert!(spectra.iter().any(|s| s.ms_level() == 1) && spectra.iter().any(|s| s.ms_level() > 1));
+        let mut bytes = Vec::new();
+        {
+            let mut writer = MzMLWriter::new(&mut bytes);
+            writer.copy_metadata_from(&reader);
+            writer.set_spectrum_count(spectra.len() as u64);
+            for spectrum in spectra.iter() {
+                writer.write(spectrum)?;
+            }
+            writer.close()?;
+        }
+        let text = String::from_utf8_lossy(&bytes);
+        assert!(!text.contains(r#"<precursorList count="0">"#), "empty precursorList written");
+        let n_ms2 = spectra.iter().filter(|s| s.ms_level() > 1).count();
+        assert_eq!(text.matches("<precursorList ").count(), n_ms2, "one precursorList per MSn spectrum");
         Ok(())
     }
 
