@@ -1227,7 +1227,9 @@ where
             return self.transition_err(MzMLWriterState::Run);
         }
         let mut run = bstart!("run");
-        attrib!("id", "1", run);
+        // <run id> is an xs:ID, which must not start with a digit. Use the run's own id when it has one.
+        let run_id = self.run.id.clone().unwrap_or_else(|| "run_1".to_string());
+        attrib!("id", run_id, run);
         let mut keys: Vec<_> = self.instrument_configurations.keys().collect();
         keys.sort();
         if let Some(ic_ref) = keys.first() {
@@ -2341,6 +2343,23 @@ mod test {
         assert!(!text.contains(r#"<precursorList count="0">"#), "empty precursorList written");
         let n_ms2 = spectra.iter().filter(|s| s.ms_level() > 1).count();
         assert_eq!(text.matches("<precursorList ").count(), n_ms2, "one precursorList per MSn spectrum");
+        Ok(())
+    }
+
+    #[test]
+    fn run_id_is_a_valid_xml_id() -> WriterResult {
+        for (id, want) in [(None, "run_1"), (Some("my_run".to_string()), "my_run")] {
+            let mut bytes = Vec::new();
+            {
+                let mut writer = MzMLWriter::new(&mut bytes);
+                if let Some(run) = writer.run_description_mut() {
+                    run.id = id.clone();
+                }
+                writer.close()?;
+            }
+            let text = String::from_utf8_lossy(&bytes);
+            assert!(text.contains(&format!(r#"<run id="{want}""#)), "run id {want}: {text}");
+        }
         Ok(())
     }
 
