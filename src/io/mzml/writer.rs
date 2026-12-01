@@ -1161,6 +1161,9 @@ where
             self.handle.write_event(Event::Start(tag.borrow()))?;
             self.handle
                 .write_param_list_with_refs(ic.params().iter(), &self.param_groups)?;
+            // componentList is optional, but when present the schema requires a source, an analyzer
+            // and a detector, so a configuration without components must not get an empty list.
+            if !ic.components.is_empty() {
             let mut comp_list_tag = bstart!("componentList");
             let comp_count = ic.components.len().to_string();
             attrib!("count", comp_count, comp_list_tag);
@@ -1185,9 +1188,13 @@ where
             }
             self.handle
                 .write_event(Event::End(comp_list_tag.to_end()))?;
-            let mut sw = bstart!("softwareRef");
-            attrib!("ref", ic.software_reference, sw);
-            self.handle.write_event(Event::Empty(sw))?;
+            }
+            // An empty reference would dangle (softwareRef/@ref must name a <software>).
+            if !ic.software_reference.is_empty() {
+                let mut sw = bstart!("softwareRef");
+                attrib!("ref", ic.software_reference, sw);
+                self.handle.write_event(Event::Empty(sw))?;
+            }
             self.handle.write_event(Event::End(tag.to_end()))?;
         }
         self.handle.write_event(Event::End(outer.to_end()))?;
@@ -2343,6 +2350,23 @@ mod test {
         assert!(!text.contains(r#"<precursorList count="0">"#), "empty precursorList written");
         let n_ms2 = spectra.iter().filter(|s| s.ms_level() > 1).count();
         assert_eq!(text.matches("<precursorList ").count(), n_ms2, "one precursorList per MSn spectrum");
+        Ok(())
+    }
+
+    #[test]
+    fn no_empty_component_list_or_software_ref() -> WriterResult {
+        let mut bytes = Vec::new();
+        {
+            let mut writer = MzMLWriter::new(&mut bytes);
+            let mut ic = InstrumentConfiguration::default();
+            ic.id = 0;
+            writer.instrument_configurations_mut().insert(0, ic);
+            writer.close()?;
+        }
+        let text = String::from_utf8_lossy(&bytes);
+        assert!(text.contains(r#"<instrumentConfiguration id="IC1""#));
+        assert!(!text.contains("<componentList"), "empty componentList written");
+        assert!(!text.contains(r#"<softwareRef ref="""#), "dangling softwareRef written");
         Ok(())
     }
 
